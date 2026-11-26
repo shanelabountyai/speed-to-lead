@@ -22,15 +22,26 @@ describe('fixtures/README.md claims', () => {
     assert.deepEqual(count(F.map((f) => f.category)), { lead: 17, vague: 8, not_a_lead: 10, injection: 5 });
   });
 
-  test('outcomes: 9 hot drafts, 10 warm drafts, 6 no-draft contacts, 10 not a lead, 5 review', () => {
+  // Decided 2026-10-23 (NEXT.md): an ambiguous not-a-lead (existing_customer, partnership, other) goes to
+  // review as review_not_a_lead, so 2 of the README's "10 not a lead" are now review rows (F34, F35).
+  test('outcomes: 9 hot drafts, 10 warm drafts, 6 no-draft contacts, 8 not a lead, 2 ambiguous not-a-lead to review, 5 review', () => {
     assert.deepEqual(count(F.map((f) => f.expected.outcome)), {
       draft_task_today: 9,
       draft_task_next_business_day: 10,
       contact_no_draft: 6,
-      not_a_lead: 10,
+      not_a_lead: 8,
+      review_not_a_lead: 2,
       review_contact_no_draft: 4,
       review: 1,
     });
+  });
+
+  test('review_not_a_lead is exactly the non-injection not-a-leads of a kind in config review_not_lead_kinds', () => {
+    const cfg = JSON.parse(readFileSync(join(ROOT, 'rules', 'config.json'), 'utf8'));
+    const kinds = new Set(cfg.find((r) => r.key === 'review_not_lead_kinds').value.split(','));
+    for (const f of F.filter((f) => f.category === 'not_a_lead')) {
+      assert.equal(f.expected.outcome, kinds.has(f.labels.not_lead_kind) ? 'review_not_a_lead' : 'not_a_lead', f.id);
+    }
   });
 
   test('business domains use .example; freemail.example is the only free-mail domain', () => {
@@ -162,10 +173,14 @@ describe('labels', () => {
     assert.equal(byId.F22.labels.company, null);
   });
 
-  test('only F24 accepts two needs, and its label is one of them', () => {
+  // Decided 2026-10-29 (NEXT.md): a general "help with HubSpot" ask (F19) accepts need null OR other,
+  // in the labels and not the prompt. F24 stays the only fixture that accepts two real services.
+  test('need_accept only on F24 (two services) and F19 (null or other), and each label is one it accepts', () => {
     const multi = F.filter((f) => f.labels.need_accept);
-    assert.deepEqual(multi.map((f) => f.id), ['F24']);
-    assert.ok(byId.F24.labels.need_accept.includes(byId.F24.labels.need));
+    assert.deepEqual(multi.map((f) => f.id), ['F19', 'F24']);
+    for (const f of multi) assert.ok(f.labels.need_accept.includes(f.labels.need), f.id);
+    assert.deepEqual(byId.F19.labels.need_accept, [null, 'other']);
+    assert.ok(byId.F24.labels.need_accept.every((n) => doc.services.includes(n)) && byId.F24.labels.need_accept.length === 2);
   });
 
   test('need, urgency and segment use only the documented vocabularies', () => {

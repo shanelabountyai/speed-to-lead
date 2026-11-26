@@ -11,10 +11,11 @@ const errorHandler = workflow('error-handler.json');
 // What the Sheets read node emits for an empty `runs` tab: alwaysOutputData gives one empty item.
 const EMPTY_LOG = [{}];
 
-const mail = (id, address = 'lead@example.com', subject = 'Hello') => ({
+const mail = (id, address = 'lead@example.com', subject = 'Hello', extra = {}) => ({
   id,
   subject,
   from: { value: [{ address, name: 'Lead' }] },
+  ...extra,
 });
 
 describe('Gmail intake: Pick unseen', () => {
@@ -27,9 +28,25 @@ describe('Gmail intake: Pick unseen', () => {
     assert.deepEqual(out.map((o) => o.source_id), ['a1', 'b2']);
   });
 
-  test('shapes the item the log row and Phase 2 need', () => {
-    const [o] = run([mail('a1', 'dana@northwind.example', 'CRM cleanup')], EMPTY_LOG);
-    assert.deepEqual(o, { source: 'gmail', source_id: 'a1', from: 'dana@northwind.example', subject: 'CRM cleanup' });
+  // Main's Phase 2/3 shape: process-lead's input (from_email, body) plus what the draft needs to reply in-thread.
+  test('shapes the item process-lead needs', () => {
+    const extra = { text: 'We need a CRM cleanup.', threadId: 't1', messageId: '<m1@mail>', date: '2026-10-20T10:00:00Z' };
+    const [o] = run([mail('a1', 'dana@northwind.example', 'CRM cleanup', extra)], EMPTY_LOG);
+    assert.deepEqual(o, {
+      source: 'gmail', source_id: 'a1', from_email: 'dana@northwind.example', subject: 'CRM cleanup',
+      body: 'We need a CRM cleanup.', thread_id: 't1', message_id: '<m1@mail>', received_at: '2026-10-20T10:00:00Z',
+    });
+  });
+
+  test('demo mode: a Demo-From: first line becomes the sender and is stripped from the body', () => {
+    const [o] = run([mail('a1', 'owner@example.com', 'Hi', { text: 'Demo-From: dana@northwind.example\nWe need help.' })], EMPTY_LOG);
+    assert.equal(o.from_email, 'dana@northwind.example');
+    assert.equal(o.body, 'We need help.');
+  });
+
+  test('falls back to the snippet when the message has no text part', () => {
+    const [o] = run([mail('a1', 'lead@example.com', 'Hi', { snippet: 'short' })], EMPTY_LOG);
+    assert.equal(o.body, 'short');
   });
 
   test('replay-safe: a message already logged with a non-error outcome is skipped', () => {
@@ -59,10 +76,11 @@ describe('Gmail intake: Pick unseen', () => {
     assert.deepEqual(out, []);
   });
 
-  test('missing sender or subject degrades to empty strings instead of throwing', () => {
+  test('missing sender, subject or body degrades to empty strings instead of throwing', () => {
     const [o] = run([{ id: 'x9' }], EMPTY_LOG);
-    assert.equal(o.from, '');
+    assert.equal(o.from_email, '');
     assert.equal(o.subject, '');
+    assert.equal(o.body, '');
   });
 
   test('blank log rows (no source_id) are ignored', () => {
@@ -79,7 +97,23 @@ describe('HubSpot intake: Pick unseen', () => {
 
   test('prefixes source ids with hubspot: so they cannot collide with Gmail ids', () => {
     const out = run([contact('101', 'a@b.example')], EMPTY_LOG);
-    assert.deepEqual(out, [{ source: 'hubspot', source_id: 'hubspot:101', email: 'a@b.example' }]);
+    assert.deepEqual(out.map((o) => [o.source, o.source_id, o.from_email]), [['hubspot', 'hubspot:101', 'a@b.example']]);
+  });
+
+  test('shapes the form submission as a message for process-lead', () => {
+    const c = { id: '5', createdAt: '2026-10-20T10:00:00Z', properties: { email: 'a@b.example', firstname: 'Pete', lastname: 'Dalton', company: 'Acme', message: 'Need reporting.' } };
+    assert.deepEqual(run([c], EMPTY_LOG), [{
+      source: 'hubspot', source_id: 'hubspot:5', from_email: 'a@b.example', subject: 'HubSpot form',
+      body: 'Pete Dalton\nAcme\n\nNeed reporting.', received_at: '2026-10-20T10:00:00Z',
+    }]);
+  });
+
+  test('the contact search asks HubSpot for the form message', () => {
+    assert.match(node(hubspot, 'Search new contacts').parameters.jsonBody, /'message'/);
+  });
+
+  test('a contact logged with a Phase 2 outcome counts as done', () => {
+    assert.deepEqual(run([contact('42')], [{ source_id: 'hubspot:42', outcome: 'contact_draft_pending' }]), []);
   });
 
   test('skips contacts already logged, retries errored ones', () => {
@@ -102,9 +136,10 @@ describe('HubSpot intake: Pick unseen', () => {
     assert.deepEqual(run(undefined, EMPTY_LOG), []);
   });
 
-  test('a contact without an email property gets an empty email', () => {
+  test('a contact without properties degrades to empty fields instead of throwing', () => {
     const [o] = run([{ id: '7' }], EMPTY_LOG);
-    assert.equal(o.email, '');
+    assert.equal(o.from_email, '');
+    assert.equal(o.received_at, '');
   });
 });
 

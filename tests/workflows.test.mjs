@@ -4,14 +4,21 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ROOT, loadWorkflows, workflow, node, isTrigger } from './helpers.mjs';
+import { ROOT, loadWorkflows, workflow, node, isTrigger, runCodeNode } from './helpers.mjs';
 
 const all = loadWorkflows();
 const ids = new Set(all.map(({ wf }) => wf.id));
 const importScript = readFileSync(join(ROOT, 'scripts', 'import.sh'), 'utf8');
 
 const SHEET_ID = '1tf-R3Nx1leSg4i4rBwCq8XzItWzUk-qID06-js_AOcY';
-const RUN_COLUMNS = ['time', 'source', 'source_id', 'outcome', 'time_to_draft_s', 'cost_usd', 'error'];
+// Phase 1 spine columns (A:G), then Phase 2 (score .. output_tokens) and Phase 3 (draft_id .. approval_at): 19 columns, A:S.
+const SPINE_COLUMNS = ['time', 'source', 'source_id', 'outcome', 'time_to_draft_s', 'cost_usd', 'error'];
+const RUN_COLUMNS = [
+  ...SPINE_COLUMNS,
+  'score', 'band', 'segment', 'demo_owner', 'input_tokens', 'output_tokens',
+  'draft_id', 'thread_id', 'draft_check', 'task_id', 'approval', 'approval_at',
+];
+const REVIEW_COLUMNS = ['time', 'source', 'source_id', 'from', 'subject', 'reason', 'raw_output'];
 
 describe('every workflow export', () => {
   test('workflow ids are unique', () => {
@@ -62,9 +69,12 @@ describe('every workflow export', () => {
         assert.doesNotMatch(text, /sk-ant-/);
       });
 
+      // Reserved names only (RFC 2606): the .example TLD, or example.com and its subdomains, which the
+      // HubSpot seeds use because HubSpot rejects the .example TLD as an invalid email.
       test('no real email address is committed (alerts use the __ALERT_TO__ placeholder)', () => {
         const addrs = JSON.stringify(wf).match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? [];
-        assert.deepEqual(addrs.filter((a) => !a.endsWith('.example')), []);
+        const reserved = (a) => /\.example$/i.test(a) || /[@.]example\.com$/i.test(a);
+        assert.deepEqual(addrs.filter((a) => !reserved(a)), []);
       });
 
       test('cross-workflow references resolve to a workflow in this repo', () => {
@@ -87,11 +97,13 @@ describe('every workflow export', () => {
 });
 
 describe('NEXT.md rule: writes are idempotent and never retried; reads retry', () => {
+  // A Google Sheets node with no operation set runs n8n's default, 'read' (approval-check's "Read run log").
+  const sheetsOp = (n) => n.parameters.operation ?? 'read';
   const isWrite = (n) =>
-    (n.type === 'n8n-nodes-base.googleSheets' && n.parameters.operation !== 'read') ||
+    (n.type === 'n8n-nodes-base.googleSheets' && sheetsOp(n) !== 'read') ||
     (n.type === 'n8n-nodes-base.gmail' && n.parameters.operation === 'send');
   const isRead = (n) =>
-    (n.type === 'n8n-nodes-base.googleSheets' && n.parameters.operation === 'read') ||
+    (n.type === 'n8n-nodes-base.googleSheets' && sheetsOp(n) === 'read') ||
     (n.type === 'n8n-nodes-base.gmail' && n.parameters.operation === 'getAll');
 
   for (const { file, wf } of all) {
@@ -113,29 +125,78 @@ describe('NEXT.md rule: writes are idempotent and never retried; reads retry', (
 });
 
 describe('run-log schema agrees everywhere', () => {
-  test('init-headers writes exactly the columns the writer maps', () => {
-    const body = JSON.parse(node(workflow('init-headers.json'), 'Headers: runs').parameters.jsonBody);
-    assert.deepEqual(body.values[0], RUN_COLUMNS);
+  const putBody = (wfFile, name) => JSON.parse(node(workflow(wfFile), name).parameters.jsonBody).values[0];
+
+  test('the 19-column header (dev-rule-tabs) is exactly the columns the writer maps', () => {
+    assert.deepEqual(putBody('dev-rule-tabs.json', 'Runs header'), RUN_COLUMNS);
     const cols = node(workflow('run-log-writer.json'), 'Upsert run').parameters.columns;
     assert.deepEqual(Object.keys(cols.value), RUN_COLUMNS);
     assert.deepEqual(cols.schema.map((c) => c.id), RUN_COLUMNS);
   });
 
-  const rowFields = (n) => n.parameters.assignments.assignments.map((a) => a.name);
-  const expected = RUN_COLUMNS.filter((c) => c !== 'time'); // the writer stamps time itself
-  for (const [file, name] of [
-    ['intake-phase1.json', 'Shape log row'],
-    ['intake-hubspot-phase1.json', 'Shape log row'],
-    ['error-handler.json', 'Error row'],
-  ]) {
-    test(`${file} "${name}" sends every column the writer reads`, () => {
-      assert.deepEqual(rowFields(node(workflow(file), name)), expected);
+  test('the Phase 1 init-headers row is a prefix of the wide header, so the widening never reorders columns', () => {
+    assert.deepEqual(putBody('init-headers.json', 'Headers: runs'), SPINE_COLUMNS);
+    assert.deepEqual(RUN_COLUMNS.slice(0, SPINE_COLUMNS.length), SPINE_COLUMNS);
+  });
+
+  test('the writer defaults every column a caller leaves out to empty, so a partial row (error handler) is safe', () => {
+    const { value } = node(workflow('run-log-writer.json'), 'Upsert run').parameters.columns;
+    for (const c of RUN_COLUMNS.filter((c) => c !== 'time')) assert.equal(value[c], `={{ $json.${c} ?? '' }}`, c);
+  });
+
+  test('error-handler "Error row" sends the spine columns the writer reads', () => {
+    const fields = node(workflow('error-handler.json'), 'Error row').parameters.assignments.assignments.map((a) => a.name);
+    assert.deepEqual(fields, SPINE_COLUMNS.filter((c) => c !== 'time')); // the writer stamps time itself
+  });
+
+  for (const file of ['intake-phase1.json', 'intake-hubspot-phase1.json']) {
+    test(`${file}: every picked item goes to process-lead, which owns the log write`, () => {
+      const wf = workflow(file);
+      assert.deepEqual(wf.connections['Pick unseen'].main, [[{ node: 'Process lead', type: 'main', index: 0 }]]);
+      assert.equal(node(wf, 'Process lead').parameters.workflowId.value, 'n1ProcessLead0001');
+      assert.ok(!wf.nodes.some((n) => n.name === 'Write run log' || n.name === 'Shape log row'), 'no second writer in the intake');
     });
   }
 
-  test('the clear ranges in dev-reset keep row 1 (headers) and cover all 7 columns', () => {
-    for (const n of workflow('dev-reset-log.json').nodes.filter((n) => n.parameters.url)) {
-      assert.match(n.parameters.url, /\/values\/(runs|review)!A2:G:clear$/);
+  test('process-lead "Log rows" emits exactly the run-log columns (fresh, drafted and replayed leads)', () => {
+    const pl = workflow('process-lead.json');
+    assert.equal(pl.connections['Log rows'].main[0][0].node, 'Write run log');
+    assert.equal(node(pl, 'Write run log').parameters.workflowId.value, 'n1RunLogWriter01');
+    const rates = JSON.parse(readFileSync(join(ROOT, 'rules', 'rates.json'), 'utf8'));
+    const model = rates[0].model;
+    const range = (head, rows) => ({ values: [head, ...rows.map((r) => head.map((h) => r[h] ?? ''))] });
+    const decided = (id, over = {}) => ({ source: 'gmail', source_id: id, outcome: 'contact_draft_pending', cost_usd: 0.001,
+      score: 80, band: 'hot', segment: '50_to_500', demo_owner: 'Jordan', input_tokens: 500, output_tokens: 100, ...over });
+    const out = runCodeNode(node(pl, 'Log rows'), { nodes: {
+      'Load tables': [{ valueRanges: [
+        range(['key', 'value'], [{ key: 'draft_model', value: model }]),
+        range([], []), range([], []), range([], []),
+        range(['model', 'input_per_mtok', 'output_per_mtok'], rates),
+        range(RUN_COLUMNS, [{ source_id: 'old', outcome: 'draft_task_today', draft_id: 'd0', approval: 'pending' }]),
+      ] }],
+      'Draft results': [{ drafts: [{ source_id: 'new', draft_id: 'd1', thread_id: 't1', draft_check: 'ok', task_id: 'k1', time_to_draft_s: 8, usage: { input_tokens: 10, output_tokens: 5 } }] }],
+      Decide: [decided('new'), decided('old'), decided('nolead', { outcome: 'not_a_lead', score: undefined })],
+    } });
+    assert.deepEqual(out.map((r) => r.source_id), ['new', 'old', 'nolead']);
+    for (const r of out) assert.deepEqual(Object.keys(r).sort(), RUN_COLUMNS.filter((c) => c !== 'time').sort(), r.source_id);
+    assert.equal(out[1].draft_id, 'd0', 'a replayed lead keeps its draft');
+    assert.equal(out[0].approval, 'pending');
+  });
+
+  test('init-headers review row is exactly the columns process-lead writes to review', () => {
+    assert.deepEqual(putBody('init-headers.json', 'Headers: review'), REVIEW_COLUMNS);
+    const cols = node(workflow('process-lead.json'), 'Write review').parameters.columns;
+    assert.deepEqual(Object.keys(cols.value), REVIEW_COLUMNS);
+  });
+
+  test('the clear ranges in dev-reset keep row 1 (headers) and cover every column of each tab', () => {
+    const colLetter = (n) => String.fromCharCode(64 + n);
+    const want = { runs: RUN_COLUMNS.length, review: REVIEW_COLUMNS.length };
+    const urls = workflow('dev-reset-log.json').nodes.filter((n) => n.parameters.url).map((n) => n.parameters.url);
+    assert.equal(urls.length, 2);
+    for (const url of urls) {
+      const [, tab, last] = url.match(/\/values\/(runs|review)!A2:([A-Z]):clear$/);
+      assert.ok(last >= colLetter(want[tab]), `${tab} clear must reach column ${colLetter(want[tab])}`);
     }
   });
 });
