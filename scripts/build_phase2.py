@@ -225,9 +225,10 @@ def rewire(path, pick_js, extra=None):
     json.dump(w, open(root / path, "w"), indent=2)
 rewire("workflows/intake-phase1.json", """// Seen = any log row for this message with a non-error outcome. Replay-safe: re-running changes nothing.
 const rows = $('Read run log').all().map(i => i.json).filter(r => r.source_id);
-const done = new Set(rows.filter(r => r.outcome !== 'error').map(r => r.source_id));
+// String(): Sheets can hand back an all-digit id as a number, which would never match the string id and re-process the message every poll.
+const done = new Set(rows.filter(r => r.outcome !== 'error').map(r => String(r.source_id)));
 return $('List labelled mail').all()
-  .filter(i => !done.has(i.json.id))
+  .filter(i => !done.has(String(i.json.id)))
   .map(i => {
     const text = String(i.json.text ?? i.json.snippet ?? '');
     // Demo mode: the seed script puts the fixture's sender on a 'Demo-From:' first line, so a test message sent from a real mailbox carries a synthetic sender.
@@ -243,7 +244,8 @@ return $('List labelled mail').all()
   });""")
 rewire("workflows/intake-hubspot-phase1.json", """// ponytail: looks back 24h and dedupes against the run log, so a missed poll or a failed run is retried. Longer outages need a wider window.
 const rows = $('Read run log').all().map(i => i.json).filter(r => r.source_id);
-const done = new Set(rows.filter(r => r.outcome !== 'error').map(r => r.source_id));
+// String(): Sheets can hand back an all-digit id as a number, which would never match the string id and re-process the message every poll.
+const done = new Set(rows.filter(r => r.outcome !== 'error').map(r => String(r.source_id)));
 return ($('Search new contacts').first().json.results ?? [])
   .filter(c => !done.has('hubspot:' + c.id))
   .map(c => ({ json: { source: 'hubspot', source_id: 'hubspot:' + c.id, from_email: c.properties?.email ?? '',
