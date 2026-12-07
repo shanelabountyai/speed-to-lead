@@ -1,6 +1,10 @@
 # Next
 
+2026-12-07 (stale PR sweep): merged main (`3856561`, the write-up PR #3) into this branch with a merge commit; the only conflict was this file, where both sides added a dated line at the top. Both lines kept.
+
 Decided 2026-12-06 (unblock sweep, unattended, Shane to confirm by merging): add a minimal CI, `.github/workflows/ci.yml`, so PRs here can be judged by checks. Node 22 (the documented n8n runtime), no install step (no dependencies), runs `npm test` if `package.json` exists (PR #1 adds it: `test/` + `tests/`), otherwise `node --test test/*.test.js`. Nothing else: no n8n, no credentials, no lint (none exists). Options were: no CI (PR #1 stays queued), or also check JSON validity and generator output, left out as not existing scripts. Local: `node --test test/*.test.js` on main 17/17 pass; `npm test` on PR #1's head `b14b098` 222/222 pass.
+
+2026-12-06: technical write-up added at `docs/WRITEUP.md` (scheduled docs run, branch `docs/writeup-2026-12-06`, draft PR). Docs only; no workflow, rule or code change. The "No technical write-up exists" note below is superseded once that PR merges. Noticed, not fixed: `fixtures/README.md` gives the band boundaries as (35, 70); `rules/bands.json` uses 40 and 70.
 
 **CLOSED 2026-11-02. All closure deliverables exist:** DEMO.md (every command run), COST_REVIEW.md, exec brief https://claude.ai/artifact/XDzQBfEgEyNpKYXuFmTuQv, LinkedIn posts #143 (Impact, never sends a reply; the Gmail credential CAN send, so never claim "can't send") and #144 (MarTech, instant trigger) in the Lab Intelligence Ledger https://claude.ai/artifact/Ai5xKScgT2sWtqXRQ1ZA8i, and N1 marked shipped in the build log. Harvested but not drafted: duplicate-sender intake stall (Scale) and name-from-email-address label bug (AI). No technical write-up exists. Next N1 work, if any: verify the `sent` approval path live, the error alert from a scheduled run, and SETUP.md on a fresh n8n. Next in the series: N2 CRM Hygiene, STARTED 2026-11-02 in `~/Projects/crm-hygiene` (private repo, PRD https://claude.ai/artifact/BQBBTKvzCcAysjsWzFdTFg); work it from a session opened there.
 
