@@ -41,7 +41,7 @@
         }
       },
       "alwaysOutputData": true,
-      "retryOnFail": false,
+      "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
     }
