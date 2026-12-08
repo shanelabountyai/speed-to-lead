@@ -1,0 +1,32 @@
+name: CI
+
+# Offline checks only: no n8n, no credentials, no network calls beyond checkout.
+# Runs the repo's existing tests. `npm test` once a package.json exists (PR #1
+# adds one); until then main's own command, `node --test test/*.test.js`.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests
+        run: |
+          if [ -f package.json ]; then
+            npm test
+          else
+            node --test test/*.test.js
+          fi
