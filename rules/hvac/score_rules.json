@@ -1,0 +1,13 @@
+[
+  {"rule": "need_no_cooling_or_heat", "field": "need", "min": "", "max": "", "equals": "no_cooling|no_heat", "points": 25},
+  {"rule": "need_new_system_or_commercial", "field": "need", "min": "", "max": "", "equals": "new_system_quote|commercial", "points": 25},
+  {"rule": "need_maintenance", "field": "need", "min": "", "max": "", "equals": "maintenance", "points": 15},
+  {"rule": "need_other", "field": "need", "min": "", "max": "", "equals": "other", "points": 10},
+  {"rule": "system_down", "field": "system_down", "min": "", "max": "", "equals": "true", "points": 20},
+  {"rule": "vulnerable_occupant", "field": "vulnerable_occupant", "min": "", "max": "", "equals": "true", "points": 15},
+  {"rule": "extreme_weather", "field": "extreme_weather", "min": "", "max": "", "equals": "true", "points": 5},
+  {"rule": "water_leak", "field": "water_leak", "min": "", "max": "", "equals": "true", "points": 5},
+  {"rule": "wants_today", "field": "urgency", "min": "", "max": "", "equals": "today", "points": 15},
+  {"rule": "wants_this_week", "field": "urgency", "min": "", "max": "", "equals": "this_week", "points": 10},
+  {"rule": "in_service_area", "field": "service_area", "min": "", "max": "", "equals": "in", "points": 15}
+]

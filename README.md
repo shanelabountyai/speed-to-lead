@@ -10,6 +10,10 @@ First workflow in the n8n Automation track. A new lead becomes a scored, routed 
 - Demo firm: Tallgrass Advisory (fictional). Demo data only; nothing here runs on real contacts.
 - Stack: n8n (self-hosted), HubSpot, Gmail, Claude. QuickBooks is out of scope.
 
+## HVAC demo
+
+`npm run demo:hvac` runs a second, fictional vertical (Quillfeather Heating & Air) offline, with no n8n or credentials: intake, qualification, visit windows and the human handoff. See [`docs/HVAC-DEMO.md`](docs/HVAC-DEMO.md). Files: `lib/hvac.js`, `lib/slots.js`, `rules/hvac/`, `fixtures/hvac.json` (from `fixtures/build_hvac.py`), `scripts/demo_hvac.js`. Not wired into the n8n workflows.
+
 ## Layout
 
 - `fixtures/n1-fixtures.json`: 40 labeled messages with expected results (the eval set)
