@@ -6,6 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test/*.test.js tests/*.test.mjs"
+    "test": "node --test test/*.test.js tests/*.test.mjs",
+    "demo:hvac": "node scripts/demo_hvac.js"
   }
 }
